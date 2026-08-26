@@ -1,0 +1,80 @@
+name: pr binaries
+
+on:
+  pull_request:
+    branches:
+      - master
+    types:
+      - labeled
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-binaries-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build Windows binaries
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'build-binaries'
+    runs-on: windows-latest
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - name: Package binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $revision = $env:GITHUB_SHA.Substring(0, 12)
+          $package = "deskpty-$revision-$env:TARGET"
+          $packageDir = Join-Path "dist" $package
+          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+
+          Copy-Item target\release\deskpty.exe $packageDir
+          Copy-Item target\release\deskpty-helper.exe $packageDir
+          Copy-Item README.md $packageDir
+          Copy-Item LICENSE $packageDir
+
+          $zipPath = Join-Path "dist" "$package.zip"
+          Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $zipPath -Force
+
+          $hash = Get-FileHash -Algorithm SHA256 $zipPath
+          "$($hash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $zipPath)" |
+            Set-Content -NoNewline -Encoding ascii (Join-Path "dist" "SHA256SUMS.txt")
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: deskpty-pr-binaries
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  cleanup:
+    name: remove build label
+    needs: build
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      github.event.label.name == 'build-binaries' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/remove-build-label.yml
+    with:
+      client-id: ${{ vars.APP_CLIENT_ID }}
+      label: build-binaries
+      pull-request-number: ${{ github.event.pull_request.number }}
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}

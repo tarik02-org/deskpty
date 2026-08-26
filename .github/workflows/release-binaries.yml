@@ -1,0 +1,67 @@
+name: Release binaries
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach binaries to
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build Windows release zip
+    runs-on: windows-latest
+
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
+      TARGET: x86_64-pc-windows-msvc
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - name: Package release zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dist = "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+
+          $package = "deskpty-$env:RELEASE_TAG-$env:TARGET"
+          $packageDir = Join-Path $dist $package
+          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+
+          Copy-Item target\release\deskpty.exe $packageDir
+          Copy-Item target\release\deskpty-helper.exe $packageDir
+          Copy-Item README.md $packageDir
+          Copy-Item LICENSE $packageDir
+
+          $zipPath = Join-Path $dist "$package.zip"
+          Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $zipPath -Force
+
+          $hash = Get-FileHash -Algorithm SHA256 $zipPath
+          "$($hash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $zipPath)" |
+            Set-Content -NoNewline -Encoding ascii (Join-Path $dist "SHA256SUMS.txt")
+
+      - name: Upload assets to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh release upload $env:RELEASE_TAG dist\*.zip dist\SHA256SUMS.txt --clobber
