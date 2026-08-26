@@ -3,7 +3,7 @@ name: remove build label
 on:
   workflow_call:
     inputs:
-      app-id:
+      client-id:
         required: true
         type: string
       label:
@@ -28,7 +28,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3.2.0
         with:
-          app-id: ${{ inputs.app-id }}
+          client-id: ${{ inputs.client-id }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Remove build label
