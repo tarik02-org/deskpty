@@ -1,0 +1,91 @@
+name: Nightly release
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-release-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build Windows nightly release
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: windows-latest
+    env:
+      RELEASE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.0
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.85.0
+
+      - name: Build release binaries
+        run: cargo build --release
+
+      - id: release
+        name: Resolve nightly release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $baseVersion = ($metadata.packages | Where-Object name -eq "deskpty").version
+          $date = (Get-Date).ToUniversalTime().ToString("yyyyMMdd")
+          $version = "$baseVersion-nightly.$date.$env:GITHUB_RUN_NUMBER"
+          $shortSha = $env:RELEASE_SHA.Substring(0, 12)
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+          "name=deskpty nightly $version ($shortSha)" >> $env:GITHUB_OUTPUT
+
+      - name: Package binaries
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $package = "deskpty-$env:VERSION-$env:TARGET"
+          $packageDir = Join-Path "dist" $package
+          New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+
+          Copy-Item target\release\deskpty.exe $packageDir
+          Copy-Item target\release\deskpty-helper.exe $packageDir
+          Copy-Item README.md $packageDir
+          Copy-Item LICENSE $packageDir
+
+          $zipPath = Join-Path "dist" "$package.zip"
+          Compress-Archive -Path (Join-Path $packageDir "*") -DestinationPath $zipPath -Force
+
+          $hash = Get-FileHash -Algorithm SHA256 $zipPath
+          "$($hash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $zipPath)" |
+            Set-Content -NoNewline -Encoding ascii (Join-Path "dist" "SHA256SUMS.txt")
+
+      - name: Publish nightly release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ env.RELEASE_SHA }}
+          name: ${{ steps.release.outputs.name }}
+          generate_release_notes: true
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
