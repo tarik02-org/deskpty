@@ -17,6 +17,7 @@ permissions:
 jobs:
   windows:
     name: Build Windows release zip
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: windows-latest
 
     env:
