@@ -111,6 +111,10 @@ fn run_pty(config: RunConfig, stream: Stream) -> Result<()> {
                 Frame::Stdin(_) => {
                     // Successfully forwarded to the PTY.
                 }
+                Frame::Terminate => {
+                    terminate_pty_child(&input_job, &input_killer);
+                    break;
+                }
                 Frame::Resize { cols, rows } => {
                     if let Ok(master) = input_master.lock() {
                         let _ = master.resize(PtySize {
@@ -163,7 +167,7 @@ fn run_stdio(config: RunConfig, stream: Stream) -> Result<()> {
         .context("spawn stdio child")?;
 
     let child_job = Arc::new(ChildJob::create_and_assign(child.as_raw_handle())?);
-    let mut child_stdin = child.stdin.take().context("take child stdin")?;
+    let child_stdin = child.stdin.take().context("take child stdin")?;
     let mut child_stdout = child.stdout.take().context("take child stdout")?;
     let mut child_stderr = child.stderr.take().context("take child stderr")?;
     let child = Arc::new(Mutex::new(child));
@@ -202,7 +206,7 @@ fn run_stdio(config: RunConfig, stream: Stream) -> Result<()> {
                 Ok(read) => read,
                 Err(_) => break,
             };
-            if output_tx.send(Frame::Output(buf[..read].to_vec())).is_err() {
+            if output_tx.send(Frame::Stderr(buf[..read].to_vec())).is_err() {
                 break;
             }
         }
@@ -210,6 +214,7 @@ fn run_stdio(config: RunConfig, stream: Stream) -> Result<()> {
 
     let input_job = Arc::clone(&child_job);
     let input_thread = thread::spawn(move || {
+        let mut child_stdin = Some(child_stdin);
         loop {
             let frame = match read_frame(&mut inbound) {
                 Ok(Some(frame)) => frame,
@@ -225,10 +230,20 @@ fn run_stdio(config: RunConfig, stream: Stream) -> Result<()> {
 
             match frame {
                 Frame::Stdin(payload) => {
+                    let Some(child_stdin) = child_stdin.as_mut() else {
+                        continue;
+                    };
                     if child_stdin.write_all(&payload).is_err() || child_stdin.flush().is_err() {
                         terminate_stdio_child(&input_job);
                         break;
                     }
+                }
+                Frame::StdinEof => {
+                    child_stdin = None;
+                }
+                Frame::Terminate => {
+                    terminate_stdio_child(&input_job);
+                    break;
                 }
                 Frame::Resize { .. } => {}
                 _ => {}

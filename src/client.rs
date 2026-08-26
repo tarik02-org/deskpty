@@ -117,7 +117,11 @@ pub fn run() -> Result<()> {
         let writer = Arc::clone(&writer);
         ctrlc::set_handler(move || {
             if let Ok(mut stream) = writer.lock() {
-                let _ = write_frame(&mut *stream, &Frame::Stdin(vec![0x03]));
+                let frame = match io_mode {
+                    IoMode::Pty => Frame::Stdin(vec![0x03]),
+                    IoMode::Stdio => Frame::Terminate,
+                };
+                let _ = write_frame(&mut *stream, &frame);
             }
         })
         .context("install ctrl-c handler")?;
@@ -141,6 +145,10 @@ pub fn run() -> Result<()> {
             Frame::Output(payload) => {
                 std::io::stdout().write_all(&payload)?;
                 std::io::stdout().flush()?;
+            }
+            Frame::Stderr(payload) => {
+                std::io::stderr().write_all(&payload)?;
+                std::io::stderr().flush()?;
             }
             Frame::Exit(code) => {
                 exit_code = code;
@@ -205,7 +213,12 @@ fn spawn_input_thread(writer: Arc<Mutex<Stream>>) {
         let mut buf = [0_u8; 8192];
         loop {
             let read = match stdin.read(&mut buf) {
-                Ok(0) => break,
+                Ok(0) => {
+                    if let Ok(mut stream) = writer.lock() {
+                        let _ = write_frame(&mut *stream, &Frame::StdinEof);
+                    }
+                    break;
+                }
                 Ok(read) => read,
                 Err(_) => break,
             };

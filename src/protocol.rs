@@ -28,7 +28,10 @@ pub enum Frame {
     Hello(Nonce),
     Config(RunConfig),
     Stdin(Vec<u8>),
+    StdinEof,
+    Terminate,
     Output(Vec<u8>),
+    Stderr(Vec<u8>),
     Resize { cols: u16, rows: u16 },
     Exit(u32),
 }

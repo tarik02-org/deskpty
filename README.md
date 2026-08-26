@@ -36,7 +36,7 @@ If neither flag is given, `--pty` behavior is used.
 Example:
 
 ```powershell
-deskpty.exe --cwd C:\Users\tarik02\Projects\c3\c3.ui-poc -- mise ui:dev
+deskpty.exe --cwd C:\Projects\my-app -- mise ui:dev
 deskpty.exe --stdio -- pwsh -NoProfile -File query.ps1 -Query
 ```
 
