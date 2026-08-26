@@ -1,0 +1,10 @@
+[workspace]
+changelog_update = true
+dependencies_update = true
+git_release_enable = true
+git_tag_enable = true
+git_tag_name = "v{{ version }}"
+pr_labels = ["release"]
+publish = true
+release_always = false
+semver_check = false
